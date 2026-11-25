@@ -1,0 +1,6 @@
+.env
+__pycache__/
+.venv/
+venv/
+blog_imgs/
+.vscode/
