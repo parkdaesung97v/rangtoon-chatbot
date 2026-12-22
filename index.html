@@ -46,7 +46,8 @@
           body: JSON.stringify({ message: text })
         });
         const data = await res.json();
-        addLine(data.reply, "bot");
+        // 서버가 보낸 답(reply)이나 안내 메시지(error)가 있으면 그대로 보여주고, 둘 다 없으면 일반 오류 문구
+        addLine(data.reply || data.error || "서버 오류가 났어요. 잠시 후 다시 해주세요.", "bot");
       } catch (e) {
         addLine("서버 오류가 났어요. 잠시 후 다시 해주세요.", "bot");
       }

@@ -1,14 +1,20 @@
+import os
+import json
+import urllib.request
+import urllib.error
 from fastapi import FastAPI
 from pydantic import BaseModel
 from google import genai
 from dotenv import load_dotenv
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 load_dotenv()                    # .env 파일에서 키를 읽어옴 (Client보다 먼저 실행)
 
 app = FastAPI()                  # 서버 본체. 주문을 받는 가게
-client = genai.Client()          # 구글 AI와 연결. 키는 환경변수에서 알아서 읽음
-MODEL = "gemini-3.5-flash-lite"    # 쓸 AI 모델 이름
+AI_PROVIDER = os.getenv("AI_PROVIDER", "gemini")   # gemini(기본) 또는 ollama
+MODEL = "gemini-3.5-flash-lite"    # 쓸 Gemini 모델 이름
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:7b")   # 내 컴퓨터 Ollama 모델 이름
+client = genai.Client() if AI_PROVIDER == "gemini" else None   # ollama일 땐 구글 키가 없어도 됨
 
 with open("rangtoon.md", encoding="utf-8") as f:    # 랑툰 설명서 파일을 읽어서
     GUIDE = f.read()                                  # GUIDE에 담아둠 (서버 켤 때 한 번)
@@ -28,6 +34,27 @@ def chat(req: ChatRequest):
 
 [질문]
 {req.message}"""
+    if AI_PROVIDER == "ollama":
+        # 내 컴퓨터의 Ollama에게 같은 prompt(설명서+질문)를 보냄. stream false = 답이 다 완성되면 한 번에 받기
+        body = json.dumps({
+            "model": OLLAMA_MODEL,
+            "messages": [{"role": "user", "content": prompt}],
+            "stream": False,
+        }).encode("utf-8")
+        request = urllib.request.Request(
+            "http://localhost:11434/api/chat", data=body,
+            headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(request, timeout=120) as r:   # 120초까지만 기다림
+                reply = json.loads(r.read().decode("utf-8"))["message"]["content"]
+        except urllib.error.HTTPError:
+            raise                                                      # Ollama가 켜져 있는데 낸 에러(예: 모델 없음)는 꺼짐으로 착각하지 않게 그대로 둠
+        except (TimeoutError, urllib.error.URLError, ConnectionError) as e:
+            reason = e.reason if isinstance(e, urllib.error.URLError) else e
+            if isinstance(reason, TimeoutError):                       # 시간이 넘음
+                return JSONResponse(status_code=504, content={"error": "답이 너무 오래 걸려요. 잠시 후 다시 해주세요."})
+            return JSONResponse(status_code=503, content={"error": "내 컴퓨터 AI(Ollama)가 꺼져 있어요. Ollama를 켜고 다시 질문해주세요."})   # 연결 안 됨(꺼짐)
+        return {"reply": reply}
     response = client.models.generate_content(model=MODEL, contents=prompt)   # 설명서+질문을 같이 보냄
     return {"reply": response.text}   # AI의 답을 reply에 담아 돌려줌
 
